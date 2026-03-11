@@ -1,0 +1,16 @@
+version: 2
+
+models:
+  - name: time_spine
+    description: Daily date spine required by MetricFlow/Semantic Layer. One row per day.
+    config:
+      materialized: table
+    time_spine:
+      standard_granularity_column: date_day
+    columns:
+      - name: date_day
+        description: Calendar date at day granularity.
+        granularity: day
+        tests:
+          - not_null
+          - unique

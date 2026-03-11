@@ -1,0 +1,245 @@
+version: 2
+
+models:
+  - name: fct_expenses
+    description: >
+      Enriched personal expense fact table. Adds super_category (Dining Out,
+      Groceries & Food, Transportation, Housing, etc.) on top of stg_transactions.
+      One row per transaction.
+
+    columns:
+      - name: transaction_id
+        description: Surrogate row key.
+        tests:
+          - not_null
+          - unique
+
+      - name: transaction_date
+        tests:
+          - not_null
+
+      - name: total_amount
+        description: Full amount paid (price + tip).
+
+      - name: super_category
+        description: Consolidated BI-friendly spending bucket.
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values:
+                  - 'Dining Out'
+                  - 'Groceries & Food'
+                  - 'Personal Care & Clothing'
+                  - 'Transportation'
+                  - 'Services & Subscriptions'
+                  - 'Housing'
+                  - 'Health'
+                  - 'Entertainment & Other'
+                  - 'Education'
+                  - 'Other'
+
+# ---------------------------------------------------------------------------
+# Semantic Layer
+# ---------------------------------------------------------------------------
+semantic_models:
+  - name: expenses
+    description: Personal expense fact table at transaction grain.
+    model: ref('fct_expenses')
+    defaults:
+      agg_time_dimension: transaction_date
+
+    entities:
+      - name: transaction
+        type: primary
+        expr: transaction_id
+
+    dimensions:
+      - name: transaction_date
+        type: time
+        expr: transaction_date
+        type_params:
+          time_granularity: day
+
+      - name: month_start
+        type: time
+        expr: month_start
+        type_params:
+          time_granularity: month
+
+      - name: category
+        type: categorical
+
+      - name: super_category
+        type: categorical
+
+      - name: store
+        type: categorical
+
+      - name: payment_method
+        type: categorical
+
+      - name: item_name
+        type: categorical
+
+    measures:
+      - name: total_spend
+        description: Total amount paid including tips.
+        agg: sum
+        expr: total_amount
+
+      - name: base_spend
+        description: Base price excluding tips.
+        agg: sum
+        expr: price
+
+      - name: total_tips
+        description: Total tips paid.
+        agg: sum
+        expr: tip
+
+      - name: transaction_count
+        description: Number of individual transactions.
+        agg: sum
+        expr: "1"
+
+
+metrics:
+  - name: total_spend
+    label: Total Spend (MXN)
+    description: Sum of all expenses including tips.
+    type: simple
+    type_params:
+      measure: total_spend
+
+  - name: base_spend
+    label: Base Spend (MXN)
+    description: Sum of base prices, tips excluded.
+    type: simple
+    type_params:
+      measure: base_spend
+
+  - name: total_tips
+    label: Total Tips (MXN)
+    description: Total tips paid.
+    type: simple
+    type_params:
+      measure: total_tips
+
+  - name: transaction_count
+    label: Transaction Count
+    description: Number of recorded transactions.
+    type: simple
+    type_params:
+      measure: transaction_count
+
+  - name: eatout_spend
+    label: Dining Out Spend (MXN)
+    description: Spend on restaurants and eating out.
+    type: simple
+    type_params:
+      measure: total_spend
+    filter: |
+      {{ Dimension('transaction__super_category') }} = 'Dining Out'
+
+  - name: grocery_spend
+    label: Groceries & Food Spend (MXN)
+    description: Spend on groceries and food products.
+    type: simple
+    type_params:
+      measure: total_spend
+    filter: |
+      {{ Dimension('transaction__super_category') }} = 'Groceries & Food'
+
+  - name: transport_spend
+    label: Transport Spend (MXN)
+    description: Total transportation spend (Didi, metro, bus).
+    type: simple
+    type_params:
+      measure: total_spend
+    filter: |
+      {{ Dimension('transaction__super_category') }} = 'Transportation'
+
+  - name: housing_spend
+    label: Housing Spend (MXN)
+    description: Rent + house cleaning costs.
+    type: simple
+    type_params:
+      measure: total_spend
+    filter: |
+      {{ Dimension('transaction__super_category') }} = 'Housing'
+
+  - name: health_spend
+    label: Health Spend (MXN)
+    description: Health-related expenses (vaccines, medicine, supplements).
+    type: simple
+    type_params:
+      measure: total_spend
+    filter: |
+      {{ Dimension('transaction__super_category') }} = 'Health'
+
+  - name: avg_transaction
+    label: Avg Transaction (MXN)
+    description: Average spend per transaction.
+    type: ratio
+    type_params:
+      numerator: total_spend
+      denominator: transaction_count
+
+
+saved_queries:
+  - name: monthly_spend_by_category
+    label: Monthly Spend by Category
+    description: Month-over-month breakdown of spending by super category.
+    query_params:
+      metrics:
+        - total_spend
+        - transaction_count
+      group_by:
+        - TimeDimension('metric_time', 'month')
+        - Dimension('transaction__super_category')
+    exports:
+      - name: monthly_spend_by_category
+        config:
+          export_as: table
+
+  - name: spend_by_store
+    label: Spend by Store
+    description: Total spend ranked by store — find your biggest spend spots.
+    query_params:
+      metrics:
+        - total_spend
+        - transaction_count
+      group_by:
+        - Dimension('transaction__store')
+    exports:
+      - name: spend_by_store
+        config:
+          export_as: table
+
+  - name: payment_method_breakdown
+    label: Payment Method Breakdown
+    description: How much was spent on each card/payment method.
+    query_params:
+      metrics:
+        - total_spend
+        - transaction_count
+      group_by:
+        - Dimension('transaction__payment_method')
+    exports:
+      - name: payment_method_breakdown
+        config:
+          export_as: table
+
+  - name: weekly_spend_trend
+    label: Weekly Spend Trend
+    description: Total spend per week to spot high-spend weeks.
+    query_params:
+      metrics:
+        - total_spend
+      group_by:
+        - TimeDimension('metric_time', 'week')
+    exports:
+      - name: weekly_spend_trend
+        config:
+          export_as: table

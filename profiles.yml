@@ -1,0 +1,9 @@
+# Place this file in your project root and run dbt with: --profiles-dir .
+# OR copy it to ~/.dbt/profiles.yml
+mx_personal_finance:
+  target: dev
+  outputs:
+    dev:
+      type: duckdb
+      path: "mx_personal_finance.duckdb"
+      threads: 4

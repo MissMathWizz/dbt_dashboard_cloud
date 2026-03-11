@@ -1,0 +1,58 @@
+version: 2
+
+models:
+  - name: stg_transactions
+    description: >
+      Cleaned and normalised personal finance transactions from the mx_accounting seed.
+      One row per transaction with a valid date and price.
+      Blank filler rows and rows with unparseable dates are excluded.
+
+    columns:
+      - name: transaction_id
+        description: Surrogate row number, stable within a single seed load.
+        tests:
+          - not_null
+          - unique
+
+      - name: transaction_date
+        description: Parsed transaction date (supports MM/DD/YY and MM/DD/YYYY source formats).
+        tests:
+          - not_null
+
+      - name: month_start
+        description: First day of the transaction month (for monthly roll-ups).
+
+      - name: week_start
+        description: First day of the transaction week (for weekly roll-ups).
+
+      - name: item_name
+        description: Description of the item purchased.
+
+      - name: sub_category
+        description: Sub-category as typed (e.g. Chicken, V, Res, masa madre).
+
+      - name: category
+        description: High-level category tag, uppercased (e.g. EATOUT, PROTEIN, F&V, CLOTHING).
+
+      - name: price
+        description: Base transaction price in MXN.
+        tests:
+          - not_null
+
+      - name: quantity_kg
+        description: Weight in kg where applicable.
+
+      - name: tip
+        description: Tip amount in MXN (0 when not recorded).
+
+      - name: total_amount
+        description: price + tip — the full amount you paid.
+
+      - name: payment_method
+        description: Payment card or method (Sodexo, PLATA, KLAR, Cash, BBVA, etc.).
+
+      - name: store
+        description: Store or venue name.
+
+      - name: note
+        description: Free-text personal note.

@@ -1,0 +1,18 @@
+version: 2
+
+seeds:
+  - name: mx_accounting
+    description: Raw personal finance transactions exported from personal spreadsheet.
+    config:
+      # Load all columns as varchar so dbt doesn't fail on messy/empty values
+      column_types:
+        date:             varchar
+        Item:             varchar
+        Category:         varchar
+        Cat:              varchar
+        price:            varchar
+        "quantity - kg":  varchar
+        Tip:              varchar
+        Card:             varchar
+        Store:            varchar
+        "Note - only FYI": varchar
