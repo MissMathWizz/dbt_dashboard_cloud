@@ -3,6 +3,7 @@ import duckdb
 import plotly.express as px
 import pandas as pd
 import subprocess
+import os
 from pathlib import Path
 
 DBT_PATH = Path(r"C:\Users\a948417\AppData\Local\Packages\PythonSoftwareFoundation.Python.3.13_qbz5n2kfra8p0\LocalCache\local-packages\Python313\Scripts\dbt.exe")
@@ -12,6 +13,89 @@ CSV_PATH = ROOT_CSV_PATH if ROOT_CSV_PATH.exists() else SEED_CSV_PATH
 DB_PATH = Path(__file__).parent / "mx_personal_finance.duckdb"
 PARQUET_PATH = Path(__file__).parent / "fct_expenses.parquet"
 PROJECT_DIR = Path(__file__).parent
+
+SUPER_CATEGORY_MAP = {
+    "DINING OUT": {"EATOUT", "HELADO"},
+    "GROCERIES & FOOD": {
+        "PROTEIN", "F&V", "STARCH", "STARTCH", "CREAMER", "FOOD",
+        "CRAVING", "PB&J", "SPICIES", "SPECIES", "OIL", "AGUA", "TEA",
+        "JUNK FOOD", "突发奇想",
+    },
+    "PERSONAL CARE & CLOTHING": {
+        "CLOTHING", "洗漱", "BEAUTY", "COSMETICS", "RELAX", "SUPPLEMENT", "ACCESSORY",
+    },
+    "TRANSPORTATION": {"TRANSPORTATION", "DIDI"},
+    "SERVICES & SUBSCRIPTIONS": {"SERVICE", "SUBSCRIPTION", "TOP UP"},
+    "HOUSING": {"RENT", "CLEANING"},
+    "HEALTH": {"HEALTH"},
+    "ENTERTAINMENT & OTHER": {"ENTERTAINMENT", "ACTIVITY"},
+    "EDUCATION": {"EDUCATION"},
+}
+
+
+def _to_stripped_or_none(value: object):
+    if value is None:
+        return None
+    text = str(value).strip()
+    return text if text else None
+
+
+def _compute_super_category(category: str) -> str:
+    if not category:
+        return "Other"
+    for super_cat, members in SUPER_CATEGORY_MAP.items():
+        if category in members:
+            return super_cat.title()
+    return "Other"
+
+
+def _build_from_csv(csv_path: Path) -> pd.DataFrame:
+    raw = pd.read_csv(csv_path, dtype=str).fillna("")
+    raw = raw[raw.apply(lambda r: r.astype(str).str.strip().ne("").any(), axis=1)].copy()
+
+    raw["transaction_date"] = pd.to_datetime(raw["date"].str.strip(), errors="coerce")
+    raw["price"] = pd.to_numeric(raw["price"].str.strip(), errors="coerce")
+    raw["quantity_kg"] = pd.to_numeric(raw["quantity - kg"].str.strip(), errors="coerce")
+    raw["tip"] = pd.to_numeric(raw["Tip"].str.strip(), errors="coerce")
+    raw["item_name"] = raw["Item"].map(_to_stripped_or_none)
+    raw["sub_category"] = raw["Category"].map(_to_stripped_or_none)
+    raw["category"] = raw["Cat"].map(_to_stripped_or_none).str.upper()
+    raw["payment_method"] = raw["Card"].map(_to_stripped_or_none)
+    raw["store"] = raw["Store"].map(_to_stripped_or_none)
+    raw["note"] = raw["Note - only FYI"].map(_to_stripped_or_none)
+
+    filt = raw[raw["price"].notna() & raw["transaction_date"].notna()].copy()
+    filt = filt.sort_values(["transaction_date", "store", "price"], kind="stable").reset_index(drop=True)
+    filt["transaction_id"] = filt.index + 1
+    filt["tip"] = filt["tip"].fillna(0)
+    filt["total_amount"] = filt["price"].fillna(0) + filt["tip"]
+    filt["month_start"] = filt["transaction_date"].dt.to_period("M").dt.to_timestamp()
+    filt["week_start"] = filt["transaction_date"].dt.to_period("W-SUN").dt.start_time
+    filt["super_category"] = filt["category"].fillna("").map(_compute_super_category)
+
+    cols = [
+        "transaction_id",
+        "transaction_date",
+        "month_start",
+        "week_start",
+        "item_name",
+        "sub_category",
+        "category",
+        "price",
+        "quantity_kg",
+        "tip",
+        "total_amount",
+        "payment_method",
+        "store",
+        "note",
+        "super_category",
+    ]
+    return filt[cols]
+
+
+def _refresh_parquet_from_csv(csv_path: Path, parquet_path: Path) -> None:
+    rebuilt = _build_from_csv(csv_path)
+    rebuilt.to_parquet(parquet_path, index=False)
 
 # ── Chat helper functions ─────────────────────────────────────────────────────
 _MONTH_MAP = {
@@ -192,7 +276,13 @@ st.title("💸 MX Personal Finance")
 # ── Load from parquet — no DuckDB connection needed ─────────────────────────
 @st.cache_data
 def load_data():
-    return pd.read_parquet(PARQUET_PATH)
+    if PARQUET_PATH.exists():
+        try:
+            return pd.read_parquet(PARQUET_PATH)
+        except Exception:
+            pass
+    # Cloud-safe fallback when parquet/dbt artifacts are unavailable.
+    return _build_from_csv(CSV_PATH)
 
 df = load_data()
 
@@ -304,6 +394,8 @@ with col_right2:
 st.divider()
 st.subheader("✏️ Transactions")
 st.caption("Filter to find what you need, edit any cell, then click **Save & Rebuild**.")
+if os.getenv("STREAMLIT_SERVER_HEADLESS", "").lower() == "true":
+    st.caption("On Streamlit Cloud, edits are session-local and may not persist permanently.")
 
 raw = pd.read_csv(CSV_PATH, dtype=str).fillna("")
 raw = raw[raw.apply(lambda r: r.str.strip().ne("").any(), axis=1)].reset_index(drop=True)
@@ -371,28 +463,32 @@ if save_clicked:
     merged = merged.drop(index=deleted_idx).reset_index(drop=True)
 
     with col_status:
-        with st.spinner("Saving CSV and running dbt build..."):
+        with st.spinner("Saving data and refreshing analytics..."):
             merged.to_csv(CSV_PATH, index=False)
             # Keep dbt seed aligned with the editable root CSV.
             if CSV_PATH != SEED_CSV_PATH:
                 merged.to_csv(SEED_CSV_PATH, index=False)
-            result = subprocess.run(
-                [str(DBT_PATH), "build", "--profiles-dir", "."],
-                cwd=str(PROJECT_DIR),
-                capture_output=True,
-                text=True,
-            )
-        if result.returncode == 0:
-            # Re-export parquet so dashboard reads fresh data
-            import duckdb as _ddb
-            _c = _ddb.connect(str(DB_PATH), read_only=True)
-            _c.execute(f"COPY fct_expenses TO '{PARQUET_PATH}' (FORMAT PARQUET)")
-            _c.close()
+            if DBT_PATH.exists():
+                result = subprocess.run(
+                    [str(DBT_PATH), "build", "--profiles-dir", "."],
+                    cwd=str(PROJECT_DIR),
+                    capture_output=True,
+                    text=True,
+                )
+                if result.returncode == 0:
+                    import duckdb as _ddb
+                    _c = _ddb.connect(str(DB_PATH), read_only=True)
+                    _c.execute(f"COPY fct_expenses TO '{PARQUET_PATH}' (FORMAT PARQUET)")
+                    _c.close()
+                else:
+                    st.error("❌ dbt build failed:")
+                    st.code(result.stderr or result.stdout)
+                    st.stop()
+            else:
+                _refresh_parquet_from_csv(CSV_PATH, PARQUET_PATH)
+
             st.cache_data.clear()
-            st.success("✅ Saved and rebuilt! Refresh the page to see updated charts.")
-        else:
-            st.error("❌ dbt build failed:")
-            st.code(result.stderr or result.stdout)
+            st.success("✅ Saved and refreshed! Refresh the page to see updated charts.")
 
 # ── AI Chat ───────────────────────────────────────────────────────────────────
 st.divider()
