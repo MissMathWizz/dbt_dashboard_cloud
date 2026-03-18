@@ -1,6 +1,6 @@
 with source as (
 
-    select * from {{ ref('mx_accounting') }}
+    select * from {{ ref('psedu_accountin') }}
 
 ),
 

@@ -1,7 +1,7 @@
 version: 2
 
 seeds:
-  - name: mx_accounting
+  - name: psedu_accountin
     description: Raw personal finance transactions exported from personal spreadsheet.
     config:
       # Load all columns as varchar so dbt doesn't fail on messy/empty values

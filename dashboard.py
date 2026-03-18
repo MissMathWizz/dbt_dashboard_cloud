@@ -6,7 +6,9 @@ import subprocess
 from pathlib import Path
 
 DBT_PATH = Path(r"C:\Users\a948417\AppData\Local\Packages\PythonSoftwareFoundation.Python.3.13_qbz5n2kfra8p0\LocalCache\local-packages\Python313\Scripts\dbt.exe")
-CSV_PATH = Path(__file__).parent / "seeds" / "mx_accounting.csv"
+ROOT_CSV_PATH = Path(__file__).parent / "psedu_accountin.csv"
+SEED_CSV_PATH = Path(__file__).parent / "seeds" / "psedu_accountin.csv"
+CSV_PATH = ROOT_CSV_PATH if ROOT_CSV_PATH.exists() else SEED_CSV_PATH
 DB_PATH = Path(__file__).parent / "mx_personal_finance.duckdb"
 PARQUET_PATH = Path(__file__).parent / "fct_expenses.parquet"
 PROJECT_DIR = Path(__file__).parent
@@ -371,6 +373,9 @@ if save_clicked:
     with col_status:
         with st.spinner("Saving CSV and running dbt build..."):
             merged.to_csv(CSV_PATH, index=False)
+            # Keep dbt seed aligned with the editable root CSV.
+            if CSV_PATH != SEED_CSV_PATH:
+                merged.to_csv(SEED_CSV_PATH, index=False)
             result = subprocess.run(
                 [str(DBT_PATH), "build", "--profiles-dir", "."],
                 cwd=str(PROJECT_DIR),
