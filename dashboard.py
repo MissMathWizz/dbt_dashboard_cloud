@@ -4,9 +4,9 @@ import plotly.express as px
 import pandas as pd
 import subprocess
 import os
+import shutil
 from pathlib import Path
 
-DBT_PATH = Path(r"C:\Users\a948417\AppData\Local\Packages\PythonSoftwareFoundation.Python.3.13_qbz5n2kfra8p0\LocalCache\local-packages\Python313\Scripts\dbt.exe")
 ROOT_CSV_PATH = Path(__file__).parent / "psedu_accountin.csv"
 SEED_CSV_PATH = Path(__file__).parent / "seeds" / "psedu_accountin.csv"
 CSV_PATH = ROOT_CSV_PATH if ROOT_CSV_PATH.exists() else SEED_CSV_PATH
@@ -96,6 +96,20 @@ def _build_from_csv(csv_path: Path) -> pd.DataFrame:
 def _refresh_parquet_from_csv(csv_path: Path, parquet_path: Path) -> None:
     rebuilt = _build_from_csv(csv_path)
     rebuilt.to_parquet(parquet_path, index=False)
+
+
+def _resolve_dbt_command() -> str | None:
+    """Return a runnable dbt command if available, else None."""
+    # Allow explicit override for local or hosted environments.
+    configured = os.getenv("DBT_EXECUTABLE", "").strip()
+    if configured:
+        return configured
+
+    dbt_path = shutil.which("dbt")
+    if dbt_path:
+        return dbt_path
+
+    return None
 
 # ── Chat helper functions ─────────────────────────────────────────────────────
 _MONTH_MAP = {
@@ -301,10 +315,16 @@ selected_cat = st.sidebar.selectbox("Drill into category (CAT)", ["All"] + all_c
 
 st.sidebar.divider()
 st.sidebar.subheader("🤖 AI Chat")
+default_openai_key = (
+    st.secrets.get("OPENAI_API_KEY", "")
+    if hasattr(st, "secrets")
+    else os.getenv("OPENAI_API_KEY", "")
+)
 openai_api_key = st.sidebar.text_input(
     "OpenAI API Key (optional)",
     type="password",
     placeholder="sk-…",
+    value=default_openai_key,
     help="Enter an OpenAI key for richer answers. Leave blank to use the built-in analyser.",
 )
 if st.sidebar.button("🗑️ Clear chat history"):
@@ -468,9 +488,11 @@ if save_clicked:
             # Keep dbt seed aligned with the editable root CSV.
             if CSV_PATH != SEED_CSV_PATH:
                 merged.to_csv(SEED_CSV_PATH, index=False)
-            if DBT_PATH.exists():
+
+            dbt_cmd = _resolve_dbt_command()
+            if dbt_cmd:
                 result = subprocess.run(
-                    [str(DBT_PATH), "build", "--profiles-dir", "."],
+                    [dbt_cmd, "build", "--profiles-dir", "."],
                     cwd=str(PROJECT_DIR),
                     capture_output=True,
                     text=True,
@@ -486,6 +508,7 @@ if save_clicked:
                     st.stop()
             else:
                 _refresh_parquet_from_csv(CSV_PATH, PARQUET_PATH)
+                st.info("dbt not found in this environment; refreshed analytics directly from CSV.")
 
             st.cache_data.clear()
             st.success("✅ Saved and refreshed! Refresh the page to see updated charts.")
